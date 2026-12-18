@@ -27,7 +27,7 @@ Die folgenden Schritte gelten nur für eine Einzelinstallation ohne Klone.
 3. Installieren Sie das alte Paket erneut, stellen Sie bei Bedarf die Einstellungen wieder her und prüfen Sie einen alten Chat. Die neueren Änderungen bleiben getrennt.
 
 **Weitere Änderungen**
-Verwenden Sie den gemeinsamen Webzugang. Prüfen Sie bisherige Terminal-Links, API-Adressen, Anmeldung und Skripte. Werkzeuge laufen per SSH ohne Root-Rechte in `sandbox/`. Der Zugriff auf Home und External ist optional.
+Öffnen Sie **OpenClaw CLI** auf dem Olares-Desktop. Das private Terminal führt Bash im App-Container aus und kann Einstellungen ändern, Zugangsdaten lesen und Plugins installieren. Führen Sie nur vertrauenswürdige Befehle aus. Nutzen Sie zum Chatten den OpenClaw-Hauptzugang. Prüfen Sie bisherige Terminal-Links, API-Adressen, Anmeldung und Skripte. Werkzeuge laufen per SSH ohne Root-Rechte in `sandbox/`. Der Zugriff auf Home und External ist optional.
 
 Prüfen Sie die WhatsApp-Kopplung sowie die Einstellungen für Slack und Feishu. `node/`, `brew/` und `docker/` bleiben erhalten. Werkzeuge, Images und Volumes werden nicht übernommen. Docker, Buildx und Compose sind nur als Clients vorhanden. Es gibt keine mitgelieferte Engine und keinen eingebundenen Host-Socket.
 

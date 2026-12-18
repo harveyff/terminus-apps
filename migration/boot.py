@@ -1112,6 +1112,16 @@ if __name__ == "__main__":
             if target.is_dir():
                 modules = [P("/migration/shared.py"), P("/migration/" + app + ".py")]
                 atomic(target / "validate.py", "\n".join(p.read_text() for p in modules), 0o500)
+                if app == "oc" and P("/migration/ttyd").is_file():
+                    for name in ("ttyd", "supervise.py"):
+                        with tempfile.NamedTemporaryFile(dir=target, delete=False) as out:
+                            try:
+                                out.write((P("/migration") / name).read_bytes())
+                                os.fchmod(out.fileno(), 0o500)
+                                out.close()
+                                os.replace(out.name, target / name)
+                            finally:
+                                P(out.name).unlink(missing_ok=True)
     except Exception as exc:
         failure = (
             exc.details if isinstance(exc, PreflightError) else dict(reason=type(exc).__name__)

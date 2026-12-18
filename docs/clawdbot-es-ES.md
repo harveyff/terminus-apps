@@ -27,7 +27,7 @@ Sigue estos pasos solo si tienes una instalación independiente sin clones.
 3. Reinstala el paquete anterior, recupera los ajustes si es necesario y abre una conversación antigua para comprobarla. Los cambios de la nueva versión se mantienen aparte.
 
 **Otros cambios**
-Usa el acceso web único. Revisa los enlaces antiguos del terminal, las direcciones de la API, la autenticación y los scripts. Las herramientas se ejecutan por SSH sin permisos de root en `sandbox/`. El acceso a Home y External es opcional.
+Abre **OpenClaw CLI** en el escritorio de Olares. Este terminal privado ejecuta Bash en el contenedor de la aplicación y permite cambiar ajustes, leer credenciales e instalar complementos. Ejecuta solo comandos de confianza. Para chatear, abre OpenClaw. Revisa los enlaces antiguos del terminal, las direcciones de la API, la autenticación y los scripts. Las herramientas se ejecutan por SSH sin permisos de root en `sandbox/`. El acceso a Home y External es opcional.
 
 Revisa la vinculación de WhatsApp y los ajustes de Slack y Feishu. Se conservan `node/`, `brew/` y `docker/`. No se importan las herramientas, las imágenes ni los volúmenes. Solo se incluyen los clientes de Docker, Buildx y Compose, sin motor integrado ni montaje del socket del equipo anfitrión.
 

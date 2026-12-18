@@ -27,7 +27,7 @@ Suivez ces étapes uniquement pour une installation autonome sans clones.
 3. Réinstallez l’ancien paquet, rétablissez les réglages si nécessaire et vérifiez une ancienne conversation. Les changements effectués dans la nouvelle version restent séparés.
 
 **Autres changements**
-Utilisez le nouvel accès web unique. Vérifiez les anciens liens du terminal, les adresses de l’API, l’authentification et les scripts. Les outils s’exécutent par SSH dans `sandbox/` sans privilèges root. L’accès à Home et External est facultatif.
+Ouvrez **OpenClaw CLI** sur le bureau Olares. Ce terminal privé exécute Bash dans le conteneur de l’application et permet de modifier les réglages, de lire les identifiants et d’installer des extensions. Exécutez uniquement des commandes fiables. Pour discuter, ouvrez OpenClaw. Vérifiez les anciens liens du terminal, les adresses de l’API, l’authentification et les scripts. Les outils s’exécutent par SSH dans `sandbox/` sans privilèges root. L’accès à Home et External est facultatif.
 
 Vérifiez l’association WhatsApp et les réglages de Slack et Feishu. Les dossiers `node/`, `brew/` et `docker/` restent en place. Les outils, images et volumes ne sont pas importés. Seuls les clients Docker, Buildx et Compose sont fournis, sans moteur intégré ni montage du socket de l’hôte.
 

@@ -27,7 +27,7 @@
 3. 重装旧包，按需恢复设置，打开旧对话核对。新版新增内容不会出现在旧版中。
 
 **其他变化**
-统一使用网页入口。请检查旧终端、API 地址、认证和脚本。工具在 `sandbox/` 中通过 SSH 以非 Root 用户运行。可自行决定是否授权访问 Home 和 External。
+从 Olares 桌面打开 **OpenClaw CLI**。此私有终端在应用主容器内运行 Bash，可修改配置、读取凭据和安装插件。只执行可信命令。日常对话请使用 OpenClaw 主入口。请检查旧终端、API 地址、认证和脚本。工具在 `sandbox/` 中通过 SSH 以非 Root 用户运行。可自行决定是否授权访问 Home 和 External。
 
 请复核 WhatsApp 配对、Slack 和飞书配置。`node/`、`brew/`、`docker/` 原样保留，旧工具、镜像和卷不会导入。仅提供 Docker、Buildx 和 Compose 客户端，不含引擎，也不挂载宿主机套接字。
 

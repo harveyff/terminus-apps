@@ -27,7 +27,7 @@ Only follow these steps for a standalone installation with no clones.
 3. Reinstall the old package, restore settings as needed and check an old chat. Activity from the new version stays separate.
 
 **Other changes**
-Use the single web entrance. Check old terminal links, API endpoints, authentication and scripts. Tools run over SSH without root in `sandbox/`. Access to Home and External is optional.
+Open **OpenClaw CLI** from the Olares desktop. This private terminal runs Bash in the app container and can change settings, read credentials and install plugins. Run only trusted commands. Use the main OpenClaw entrance for chat. Check old terminal links, API endpoints, authentication and scripts. Tools run over SSH without root in `sandbox/`. Access to Home and External is optional.
 
 Review WhatsApp pairing, Slack and Feishu settings. The old `node/`, `brew/` and `docker/` directories stay in place. Installed tools, images and volumes are skipped. Docker, Buildx and Compose are clients only. There is no bundled engine or host socket mount.
 

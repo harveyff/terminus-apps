@@ -1,4 +1,4 @@
-# Olares agent migration 2.0.0-r5
+# Olares agent migration 2.0.0-r6
 
 This branch contains the shared offline importer, recovery code, tests and user guides for the OpenClaw and Hermes Agent 2.0.0 Charts. The input is a trusted, stopped instance owned by the same Olares user. Never import untrusted archives.
 
@@ -11,9 +11,11 @@ This branch contains the shared offline importer, recovery code, tests and user 
 
 ## Rebuild and test
 
-Use the exact source commit linked in the Chart PR. The [Dockerfile](migration/Dockerfile) pins a multi-architecture Python base by digest. The final image has no build-time package downloads. The commands below run from the repository root with Docker Buildx and Linux containers. The release uses the same build inputs with a registry output for both architectures.
+Use the exact source commit linked in the Chart PR. The [Dockerfile](migration/Dockerfile) pins a multi-architecture Python base by digest. The OpenClaw activation step stages the terminal supervisor and [ttyd 1.7.7](https://github.com/tsl0922/ttyd/releases/tag/1.7.7) in a temporary volume. The Dockerfile verifies the upstream SHA-256 hashes. The application does not download ttyd at startup. The commands below run from the repository root with Docker Buildx and Linux containers. The release uses the same build inputs with a registry output for both architectures.
 
 ```sh
+curl -fL https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 -o migration/ttyd-amd64
+curl -fL https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.aarch64 -o migration/ttyd-arm64
 REV=$(git rev-parse HEAD)
 EPOCH=$(git show -s --format=%ct "$REV")
 docker buildx build --platform linux/amd64 --provenance=false --build-arg REVISION="$REV" --build-arg SOURCE_DATE_EPOCH="$EPOCH" --load -t agent-migration:local migration
@@ -21,7 +23,7 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --build-arg REVISION="$REV" --build-arg SOURCE_DATE_EPOCH="$EPOCH" --output type=oci,dest=agent-migration.tar,rewrite-timestamp=true migration
 ```
 
-Verify the published revision label and compare the four Python files under `/migration` byte for byte with the checkout. Registry re-encoding and BuildKit versions can change manifest digests. Use the pinned mirror digest in the Chart when deploying.
+Verify the published revision label and compare the Python files under `/migration` byte for byte with the checkout. Registry re-encoding and BuildKit versions can change manifest digests. Use the pinned mirror digest in the Chart when deploying.
 
 ## User guides
 
