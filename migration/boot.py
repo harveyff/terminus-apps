@@ -136,7 +136,7 @@ def allowed(app, name, skills):
 
 
 def session_policy(c, tables, clean):
-    # Only single-user Olares CLI records are rebound. Reject unknown policy formats.
+    # Only single-user Olares local records are rebound. Reject unknown policy formats.
     if "state_meta" not in tables:
         return
 
@@ -182,7 +182,20 @@ def session_policy(c, tables, clean):
             "different profile owner",
         )
         pol = rec["policy"]
-        require(pol["source"] == "cli", "unsupported session source")
+        # Keep Hermes' original creation label. In particular, oneshot and
+        # tool are internal runs and must not become interactive CLI chats.
+        source = pol.get("source")
+        surfaces = {"cli": "cli", "oneshot": "cli", "tool": "cli",
+                    "tui": "tui", "gui": "desktop", "acp": "acp"}
+        platform = pol.get("platform")
+        if not (isinstance(source, str) and (
+            (source in surfaces and platform == surfaces[source])
+            or (source == "local" and platform in surfaces.values())
+        )):
+            raise PreflightError(
+                "unsupported-session-source",
+                action="Keep the original profile. Check the Hermes local session source before retrying.",
+            )
         original = json.dumps(rec, sort_keys=True)
         passive(rec["entry"])
         # Historical profile and principal form the native session ID. Preserve both.
@@ -209,7 +222,7 @@ def session_policy(c, tables, clean):
             kanban_json=None,
             skills_prompt=None,
             terminal_json=json.dumps(terminal),
-            request_json=json.dumps(dict(cwd=cwd, row_cwd="", source="cli")),
+            request_json=json.dumps(dict(cwd=cwd, row_cwd="", source=source)),
         )
         pol["toolsets"] = [
             x
