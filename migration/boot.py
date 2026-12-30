@@ -3,8 +3,10 @@
 import argparse, contextlib, hashlib, json, os, re, shutil, sqlite3, stat, sys, tarfile, tempfile, time, unicodedata, zipfile
 from pathlib import Path as P
 
-LIMIT = 1024**3
-MAX_FILES = 20000
+LIMIT = 5 * 1024**3
+MAX_FILES = 100_001  # one additional manifest entry
+SCRATCH_LIMIT = 18 * 1024**3
+BUNDLE_RESERVE = 256 * 1024**2
 FORMAT = 1
 AGENT_DB = "agents/main/agent/openclaw-agent.sqlite"
 
@@ -42,10 +44,10 @@ def checked(s):
     return s
 
 
-def unpack(src, root):
+def unpack(src, root, *, bundle=False):
     # Never use extractall. Reject links, ambiguous names, special files and nested traversal.
     seen = set()
-    remaining = LIMIT
+    remaining = LIMIT + (BUNDLE_RESERVE if bundle else 0)
 
     def put(s, sz, read):
         nonlocal remaining
@@ -553,7 +555,7 @@ class PreflightError(ValueError):
 
 def capacity(area, size, count):
     # Reserve space for the manifest. Never silently drop user files.
-    max_size = LIMIT if area == "backup" else LIMIT - 512 * 1024 - 1
+    max_size = LIMIT
     if size > max_size or count >= MAX_FILES:
         raise PreflightError(
             "profile-size-limit" if size > max_size else "profile-file-limit",
@@ -614,7 +616,7 @@ def preflight(app, db, files):
     reserve = 64 * 1024**2
     work = 2 * size + reserve
     target = size + reserve
-    if work > 3 * 1024**3:
+    if work > SCRATCH_LIMIT:
         raise PreflightError("scratch-limit", requiredBytes=work)
     space(scratch, work, "scratch")
     space(volume, target, "profile")
@@ -666,8 +668,8 @@ def capture(app, work):
     bundle = scratch / "bundle.zip"
     with zipfile.ZipFile(bundle, "x", zipfile.ZIP_STORED) as z:
         manifest = json.dumps(meta, sort_keys=True)
-        if payload_size + len(manifest) > LIMIT:
-            raise PreflightError("manifest-size-limit", limitBytes=LIMIT,
+        if len(manifest) > BUNDLE_RESERVE:
+            raise PreflightError("manifest-size-limit", limitBytes=BUNDLE_RESERVE,
                                  action="Move large or excess workspace files out and retry.")
         z.writestr("manifest.json", manifest)
         for n in hashes:
@@ -799,6 +801,7 @@ def start_restore(app, h, journal):
     stage = volume / (".restore-" + op)
     with tempfile.TemporaryDirectory(prefix=".restore-check-", dir=volume) as scratch_dir:
         local = P(scratch_dir) / "input.zip"
+        space(volume, source.stat().st_size + 64 * 1024**2, "restore-input")
         shutil.copyfile(source, local)
         require(digest(local) == h, "backup checksum mismatch")
         ready = P(scratch_dir) / "data"
@@ -1076,7 +1079,7 @@ def activate(app):
     space(volume, bundle.stat().st_size + 64 * 1024**2, "profile")
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=volume) as dirname:
         stage = P(dirname)
-        unpack(bundle, stage)
+        unpack(bundle, stage, bundle=True)
         meta = json.loads((stage / "manifest.json").read_text())
         require(meta["format"] == FORMAT and meta["app"] == app, "format")
         data = stage / "payload"

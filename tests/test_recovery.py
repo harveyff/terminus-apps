@@ -91,7 +91,7 @@ for app in ("oc", "hermes"):
             run()
             assert marker.read_text()=="A" and json.loads(receipt.read_text())==second
     for area in ("backup", "migration"):
-        for size,count,reason in ((1024**3+1,1,"profile-size-limit"),(0,20000,"profile-file-limit")):
+        for size,count,reason in ((5*1024**3+1,1,"profile-size-limit"),(0,100001,"profile-file-limit")):
             try:g["capacity"](area,size,count)
             except g["PreflightError"] as ex:
                 assert ex.details["reason"]==reason and ex.details["action"]
