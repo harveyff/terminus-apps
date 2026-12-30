@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path("migration").resolve()))
 import boot
+import recovery
 import snapshot as s
 
 for app in ("hermes", "oc"):
@@ -36,27 +37,33 @@ for app in ("hermes", "oc"):
             assert str(e) == "unsafe-path"
         else:
             raise AssertionError("unsafe entry")
-        assert s.diagnostic(ValueError("private")) == {"reason":"ValueError"}
+        assert s.diagnostic(ValueError("private")) == {"reason":"invalid-input"}
+        (boot.live / ("config.yaml" if app == "hermes" else "openclaw.json")).write_text("{}")
+        def manual():
+            try:
+                recovery.retry(boot.volume, box, app)
+            except ValueError:
+                pass
         result = box/"result.json"
         boot.report("REJECTED", phase="cross-app", reason="ValueError")
         original = result.read_bytes()
-        s.allow_manual_retry()
+        manual()
         assert result.read_bytes() == original
         (box/("invalid-" + "b"*32)).write_text("a"*32)
         for block in (boot.previous, boot.archive, boot.live/".offline-id", box/"import.request",
                       box/"import-receipt.json", box/"backup", box/"restore-test", box/"rollback-test",
                       boot.volume/"rejected", boot.volume/".restore-transaction.json"):
             block.touch()
-            s.allow_manual_retry()
+            manual()
             assert result.read_bytes() == original
             block.unlink()
-        s.allow_manual_retry()
-        s.allow_manual_retry()
+        manual()
+        manual()
         assert json.loads(result.read_text())["status"] == "FRESH"
         assert next(box.glob("rejection-*")).read_bytes() == original
         assert f.exists() and not (box/"import.request").exists()
     boot.capacity("migration",5*1024**3,100000)
-    for maximum in (s.ZIP_ENTRIES,s.ZIP_BYTES,s.EXPANDED_BYTES):
+    for maximum in (s.ZIP_ENTRIES,s.ZIP_BYTES,s.DIRECTORY_BYTES):
         s.bound("limit", maximum, maximum)
         try:
             s.bound("limit", maximum+1, maximum)

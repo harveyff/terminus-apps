@@ -4,7 +4,7 @@ ARG REVISION=local
 LABEL org.opencontainers.image.source="https://github.com/harveyff/terminus-apps" \
       org.opencontainers.image.revision=$REVISION
 WORKDIR /migration
-COPY --chmod=0555 boot.py snapshot.py shared.py hermes.py oc.py ./
+COPY --chmod=0555 boot.py snapshot.py recovery.py shared.py hermes.py oc.py ./
 ARG TARGETARCH
 COPY --chmod=0555 supervise.py ./
 COPY --chmod=0444 ttyd.LICENSE ./

@@ -4,16 +4,23 @@ import argparse, contextlib, hashlib, json, os, re, shutil, sqlite3, stat, sys, 
 from pathlib import Path as P
 
 LIMIT = 5 * 1024**3
-MAX_FILES = 100_001  # one additional manifest entry
-SCRATCH_LIMIT = 18 * 1024**3
+MAX_FILES = 100_000
+BACKUP_LIMIT = 12 * 1024**3  # includes OpenClaw's duplicate attachments
+BACKUP_FILES = 250_000
+RESERVE = 1024**3
+SCRATCH_LIMIT = 24 * 1024**3
 BUNDLE_RESERVE = 256 * 1024**2
 FORMAT = 1
 AGENT_DB = "agents/main/agent/openclaw-agent.sqlite"
 
 
+class RuleError(ValueError):
+    """Only constant rule names may be passed to require()."""
+
+
 def require(ok, msg):
     if not ok:
-        raise ValueError(msg)
+        raise RuleError(msg)
 
 
 def digest(f):
@@ -25,35 +32,39 @@ def digest(f):
 
 
 def checked(s):
-    s = unicodedata.normalize("NFC", s)
+    # Preserve Linux names byte-for-byte. Normalize only comparison keys.
     while s.startswith("./"):
         s = s[2:]
     s = s.removesuffix("/")
     require(
-        s and len(s.encode()) < 2048 and not re.search(r"[\\:\x00-\x1f]", s), "invalid archive name"
+        s and len(s.encode()) < 2048 and not re.search(r"[\\\x00-\x1f\x7f]", s), "invalid archive name"
     )
     for part in s.split("/"):
         require(
             part
             and part not in (".", "..")
-            and not part.endswith((" ", "."))
-            and len(part.encode()) <= 220
-            and not re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", part),
+            and not re.fullmatch(r"[A-Za-z]:", part)
+            and len(part.encode()) <= 255,
             "unsafe archive path",
         )
     return s
 
 
+def name_key(name):
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def unpack(src, root, *, bundle=False):
     # Never use extractall. Reject links, ambiguous names, special files and nested traversal.
     seen = set()
-    remaining = LIMIT + (BUNDLE_RESERVE if bundle else 0)
+    remaining = LIMIT + BUNDLE_RESERVE if bundle else BACKUP_LIMIT
+    entries = MAX_FILES + 3 if bundle else BACKUP_FILES
 
     def put(s, sz, read):
         nonlocal remaining
         s = checked(s)
-        require(len(seen) < MAX_FILES and s.casefold() not in seen, "duplicate or excessive files")
-        seen.add(s.casefold())
+        require(len(seen) < entries and name_key(s) not in seen, "duplicate or excessive files")
+        seen.add(name_key(s))
         if read is None:
             return
         require(0 <= sz <= remaining, "unpacked size limit")
@@ -459,7 +470,7 @@ def report(status, **kw):
     print(text, flush=True)
 
 
-def safe_tree(app, root):
+def safe_tree(app, root, generated_acl=(0, 0)):
     # Traverse only the supported profile, never follow links into other state.
     db = AGENT_DB if app == "oc" else "state.db"
     singles = [db, db + "-wal", db + "-journal"]
@@ -504,10 +515,13 @@ def safe_tree(app, root):
             and not allowed(app, name, False)
         ):
             return
-        require(checked(name) == name and name.casefold() not in seen, "ambiguous path")
+        require(checked(name) == name and name_key(name) not in seen, "ambiguous path")
         size += st.st_size
-        capacity("migration", size, len(found) + 1)
-        seen.add(name.casefold())
+        # A generated ACL sidecar is not a user file. Its original input was
+        # already charged by the ZIP preflight.
+        acl = generated_acl if ".env" in found or name == ".env" else (0, 0)
+        capacity("migration", size - acl[0], len(found) + 1 - acl[1])
+        seen.add(name_key(name))
         found[name] = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode)
 
     for path in singles + dirs:
@@ -555,12 +569,13 @@ class PreflightError(ValueError):
 
 def capacity(area, size, count):
     # Reserve space for the manifest. Never silently drop user files.
-    max_size = LIMIT
-    if size > max_size or count >= MAX_FILES:
+    max_size = BACKUP_LIMIT if area == "backup" else LIMIT
+    max_files = BACKUP_FILES if area == "backup" else MAX_FILES
+    if size > max_size or count > max_files:
         raise PreflightError(
             "profile-size-limit" if size > max_size else "profile-file-limit",
             area=area, observedBytes=size, observedFiles=count,
-            limitBytes=max_size, limitFiles=MAX_FILES - 1,
+            limitBytes=max_size, limitFiles=max_files,
             action="Back up externally, move large or excess workspace files out and retry.",
         )
 
@@ -574,6 +589,7 @@ def history_counts(app, path, clean):
 
 def space(path, needed, area):
     free = shutil.disk_usage(path).free
+    # Keep headroom for the rest of the device in addition to the work estimate.
     if free < needed:
         raise PreflightError(
             "insufficient-space", area=area, requiredBytes=needed, availableBytes=free
@@ -613,8 +629,9 @@ def preflight(app, db, files):
             )
     # Snapshot, WAL replay, and an uncompressed archive. Include metadata headroom.
     size = sum(x[1] for x in files.values()) + len(files) * 4096
-    reserve = 64 * 1024**2
-    work = 2 * size + reserve
+    reserve = RESERVE
+    database = sum(files.get(n, (0, 0))[1] for n in (db, side, db + "-wal", side + "-wal"))
+    work = max(2 * size, size + 2 * database) + reserve
     target = size + reserve
     if work > SCRATCH_LIMIT:
         raise PreflightError("scratch-limit", requiredBytes=work)
@@ -627,9 +644,9 @@ def preflight(app, db, files):
     )
 
 
-def capture(app, work):
+def capture(app, work, generated_acl=(0, 0)):
     db = AGENT_DB if app == "oc" else "state.db"
-    before = safe_tree(app, legacy)
+    before = safe_tree(app, legacy, generated_acl)
     preflight(app, db, before)
     raw = work / "raw"
     for n, stamp in before.items():
@@ -648,7 +665,7 @@ def capture(app, work):
             )
             shutil.copyfileobj(r, w, 1024 * 1024)
             require(w.tell() == st.st_size, "short read")
-    require(before == safe_tree(app, legacy), "source changed during snapshot")
+    require(before == safe_tree(app, legacy, generated_acl), "source changed during snapshot")
     wal = raw / (db + "-wal")
     used = wal.exists()
     if used:
@@ -663,12 +680,14 @@ def capture(app, work):
     counts = history_counts(app, raw / db, True)
     hashes = {n: digest(raw / n) for n in chosen}
     payload_size = sum((raw / n).stat().st_size for n in chosen)
-    capacity("migration", payload_size, len(chosen))
+    # Metadata and manifest are internal files, outside the user quota.
+    metadata_size = (raw / ".transfer/metadata.json").stat().st_size
+    capacity("migration", payload_size - metadata_size - generated_acl[0], len(chosen) - 1 - generated_acl[1])
     meta = dict(app=app, execs=execs, counts=counts, sha256=hashes, wal=used, format=FORMAT)
     bundle = scratch / "bundle.zip"
     with zipfile.ZipFile(bundle, "x", zipfile.ZIP_STORED) as z:
         manifest = json.dumps(meta, sort_keys=True)
-        if len(manifest) > BUNDLE_RESERVE:
+        if len(manifest) + metadata_size > BUNDLE_RESERVE:
             raise PreflightError("manifest-size-limit", limitBytes=BUNDLE_RESERVE,
                                  action="Move large or excess workspace files out and retry.")
         z.writestr("manifest.json", manifest)
@@ -749,12 +768,12 @@ def export_profile(app):
             skipped += 1
             continue
         name = checked(p.relative_to(live).as_posix())
-        require(name.casefold() not in names and p.stat().st_nlink == 1, "ambiguous backup file")
-        names.add(name.casefold())
+        require(name_key(name) not in names and p.stat().st_nlink == 1, "ambiguous backup file")
+        names.add(name_key(name))
         used += p.stat().st_size
         capacity("backup", used, len(selected) + 1)
         selected.append((p, name))
-    space(inbox, used + 64 * 1024**2, "backup")
+    space(inbox, used + RESERVE, "backup")
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW), "wb") as f:
         with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
             for p, n in selected:
@@ -796,12 +815,12 @@ def start_restore(app, h, journal):
     source = inbox / ("profile-" + h + ".zip")
     require(live.is_dir() and not live.is_symlink(), "active profile required")
     require(source.is_file() and not source.is_symlink()
-            and source.stat().st_size <= LIMIT + 64 * 1024**2, "invalid backup")
+            and source.stat().st_size <= BACKUP_LIMIT + BUNDLE_RESERVE, "invalid backup")
     op = os.urandom(16).hex()
     stage = volume / (".restore-" + op)
     with tempfile.TemporaryDirectory(prefix=".restore-check-", dir=volume) as scratch_dir:
         local = P(scratch_dir) / "input.zip"
-        space(volume, source.stat().st_size + 64 * 1024**2, "restore-input")
+        space(volume, source.stat().st_size + RESERVE, "restore-input")
         shutil.copyfile(source, local)
         require(digest(local) == h, "backup checksum mismatch")
         ready = P(scratch_dir) / "data"
@@ -809,7 +828,7 @@ def start_restore(app, h, journal):
         with zipfile.ZipFile(local) as z:
             size = sum(i.file_size for i in z.infolist())
             capacity("backup", size, len(z.infolist()))
-            space(volume, size + 64 * 1024**2, "restore")
+            space(volume, size + RESERVE, "restore")
             unpack(local, ready)
             for item in z.infolist():
                 p = ready / checked(item.filename)
@@ -1021,13 +1040,16 @@ def dispatch(app, phase):
 
 
 def activate(app):
-    tmp = scratch / "private"
+    tmp = (P("/runtime") if scratch == P("/scratch") and P("/runtime").is_dir() else scratch) / "private"
     tmp.mkdir(exist_ok=True, mode=0o700)
     tmp.chmod(0o700)
     for d in (live, previous, archive):
         require(not d.is_symlink(), "invalid profile path")
     cmd = scratch / "action"
     action = cmd.read_text() if cmd.is_file() else ""
+    if action == "recover-native":
+        # The native validator runs as the owner, including on init retries.
+        return
     if action == "resume":
         return restore_profile(app)
     if action == "backup":
@@ -1076,7 +1098,7 @@ def activate(app):
     code = action[7:]
     bundle = scratch / "bundle.zip"
     require(action.startswith("import-") and digest(bundle) == code, "snapshot checksum mismatch")
-    space(volume, bundle.stat().st_size + 64 * 1024**2, "profile")
+    space(volume, bundle.stat().st_size + RESERVE, "profile")
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=volume) as dirname:
         stage = P(dirname)
         unpack(bundle, stage, bundle=True)
@@ -1126,6 +1148,9 @@ if __name__ == "__main__":
                 (inbox / action.read_text()).unlink(missing_ok=True)
             target = P("/native")
             if target.is_dir():
+                atomic(target / "recovery.py", P("/migration/recovery.py").read_text(), 0o500)
+                if (scratch / "check-retry").is_file():
+                    atomic(target / "check-retry", "manual-only")
                 modules = [P("/migration/shared.py"), P("/migration/" + app + ".py")]
                 atomic(target / "validate.py", "\n".join(p.read_text() for p in modules), 0o500)
                 if app == "oc" and P("/migration/ttyd").is_file():
@@ -1142,6 +1167,8 @@ if __name__ == "__main__":
         failure = (
             exc.details if isinstance(exc, PreflightError) else dict(reason=type(exc).__name__)
         )
+        if isinstance(exc, RuleError):
+            failure["reason"] = re.sub("[^a-z0-9]+", "-", str(exc).lower()).strip("-")
         if isinstance(exc, sqlite3.DatabaseError):
             failure["reason"] = "database-check"
         with contextlib.suppress(Exception):

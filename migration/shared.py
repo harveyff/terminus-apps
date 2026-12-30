@@ -142,7 +142,9 @@ def skill_hash(root):
     for p in sorted(root.rglob("*")):
         if p.is_file():
             h.update(str(p.relative_to(root)).encode())
-            h.update(p.read_bytes())
+            with p.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    h.update(chunk)
     return h.hexdigest()
 
 
@@ -186,7 +188,7 @@ def skills(root, src, oc, report, review):
             elif any(
                 re.search(
                     rb"(?i)\b(?:docker|podman|linuxbrew|brew)\b|/var/run/docker\.sock",
-                    f.read_bytes()[:131072],
+                    read_prefix(f),
                 )
                 for f in folder.rglob("*")
                 if f.is_file() and f.stat().st_size < 2097152
@@ -811,3 +813,8 @@ def decide(j, oc, root, stopped, active):
         return None, nxt
     except Exception:
         return "incompatible-schedule-or-policy", None
+
+
+def read_prefix(path):
+    with path.open("rb") as stream:
+        return stream.read(131072)
