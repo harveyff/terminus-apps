@@ -1,4 +1,4 @@
-# Olares agent migration 3.0.1-r2
+# Olares agent migration 3.0.1-r3
 
 This branch contains the shared offline importer, recovery code, tests and user guides for the OpenClaw and Hermes Agent 3.x Charts. The input is a trusted, stopped instance owned by the same Olares user. Never import untrusted archives.
 
@@ -26,6 +26,36 @@ docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --buil
 ```
 
 Verify the published revision label and compare the Python files under `/migration` byte for byte with the checkout. Registry re-encoding and BuildKit versions can change manifest digests. Use the pinned mirror digest in the Chart when deploying.
+
+## Chart release checks
+
+Run the chart checks in a workspace containing both chart directories. The engine-only test suite does not run these checks. Run the two-UID handoff separately.
+
+1. Run python3 checks/test_gateway.py against the actual OpenClaw validator.
+2. Build and mirror the reviewed migration image before changing either chart pin.
+3. Pin both receive and activate containers in both charts to the same mirrored digest.
+4. Run python3 checks/check_pins.py before packaging. The check runs both linux/amd64 and linux/arm64 variants of the pinned image without network access inside its container. Docker may pull the pinned image if absent. A failed check blocks release.
+5. Run the two-UID check below. A skipped case does not count as a pass.
+
+The CLI can time out while the application continues validating. Check market state and migration/result.json before attempting another operation. A client timeout alone does not indicate a rejected import.
+
+## Two-UID handoff check
+
+From the repository root, run this after building the local image. Both containers use the same temporary volume. This checks recovery with a mode 0600 Files upload and does not require root.
+
+```sh
+set -eu
+vol=$(docker volume create)
+trap 'docker volume rm "$vol"' EXIT
+for step in receive validate; do
+  uid=1000
+  if [ "$step" = validate ]; then uid=10000; fi
+  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --user "$uid:10000" -v "$vol:/tmp" -v "$PWD/migration:/checks/migration:ro" \
+    -v "$PWD/tests:/checks/tests:ro" --entrypoint python3 agent-migration:local \
+    -IB /checks/tests/dual_uid.py "$step"
+done
+```
 
 ## User guides
 

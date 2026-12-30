@@ -76,6 +76,53 @@ def controls(box):
     return [p for p in box.iterdir() if p.name == "backup" or p.name.startswith(("restore-", "rollback-"))]
 
 
+def share_request(p):
+    # Files uploads may be 0600. Only the uploader can adjust the handoff.
+    # Validate the open descriptor, never a user-controlled link.
+    with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+        st = os.fstat(f.fileno())
+        require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= 96)
+        require(re.fullmatch(b"[a-f0-9]{32}", f.read(97).strip()))
+        if st.st_uid == os.getuid() and (st.st_gid != os.getgid() or not st.st_mode & 0o040):
+            os.fchown(f.fileno(), -1, os.getgid())
+            os.fchmod(f.fileno(), 0o640)
+            os.fsync(f.fileno())
+
+
+def share_handoff(box):
+    request = box / "import.request"
+    if exists(request):
+        share_request(request)
+        return
+    markers = [p for p in box.iterdir() if re.fullmatch("invalid-[a-f0-9]{32}", p.name)]
+    if markers:
+        share_request(max(markers, key=lambda p: p.lstat().st_mtime_ns))
+
+
+def archive_native(box, token, code):
+    record = box / ("rejection-" + token + ".json")
+    if exists(record):
+        data = json.loads(read(record))
+        require(isinstance(data, dict) and data.get("id") == code
+                and data.get("phase") == "native" and data.get("status") == "REJECTED")
+    else:
+        data = {}
+        try:
+            prior = json.loads(read(box / "result.json", 16 << 20))
+            if (isinstance(prior, dict) and prior.get("id") == code
+                    and prior.get("status") == "REJECTED" and prior.get("phase") == "native"):
+                data = prior
+        except (FileNotFoundError, ValueError):
+            pass
+        if not data:
+            data = dict(id=code, phase="native", status="REJECTED", reason="validation-interrupted")
+        save(record, json.dumps(data), 0o640)
+    reason = data.get("reason")
+    if not isinstance(reason, str) or not re.fullmatch("[a-zA-Z0-9_-]{1,80}", reason):
+        reason = "native-validation"
+    return record.name, reason
+
+
 def retry(base, box, app):
     result = box / "result.json"
     if not exists(result):
@@ -161,12 +208,14 @@ def recover(base, box, app):
     if not exists(journal):
         require(not exists(parked))
         save(journal, json.dumps(tx))
+    record, reason = archive_native(box, token, code)
     for src, dst in [(candidate, parked), (original, live)] + moves:
         if src != dst and exists(src):
             require(not exists(dst))
             src.rename(dst)
             sync(dst.parent)
     save(box / "result.json", json.dumps(dict(status="FRESH", previousFailure="native",
+         failedReason=reason, record=record,
          recovery="previous-restored", failedId=code)), 0o644)
     journal.unlink()
     sync(base)

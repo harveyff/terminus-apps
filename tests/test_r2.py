@@ -16,7 +16,7 @@ import snapshot as s
 token, code = "a"*32, "b"*64
 for app in ("hermes", "oc"):
     cfg = "config.yaml" if app == "hermes" else "openclaw.json"
-    for cut in range(1, 9):
+    for cut in range(1, 10):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             box = base / "inbox"
@@ -31,6 +31,8 @@ for app in ("hermes", "oc"):
             (box / "import.request").write_text(token)
             (box / "import-receipt.json").write_text(json.dumps(dict(request=token, id=code)))
             (box / ("rollback-" + code)).write_text("rollback " + code)
+            (box / "result.json").write_text(json.dumps(dict(id=code, phase="native",
+                status="REJECTED", reason="TimeoutError")))
             state = []
             def crash(p):
                 state.append(p)
@@ -46,7 +48,10 @@ for app in ("hermes", "oc"):
             assert (base / "live" / cfg).read_text() == "valid"
             assert (base / ("failed-" + token) / ".offline-id").read_text() == code
             assert not (box / "import.request").exists()
-            assert json.loads((box / "result.json").read_text())["recovery"] == "previous-restored"
+            report = json.loads((box / "result.json").read_text())
+            assert report["failedReason"] == "TimeoutError"
+            assert json.loads((box / report["record"]).read_text())["reason"] == "TimeoutError"
+            assert report["recovery"] == "previous-restored"
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         box = base / "inbox"
@@ -69,6 +74,7 @@ for app in ("hermes", "oc"):
             entry = zipfile.ZipInfo(folder + "/cache/socket")
             entry.external_attr = stat.S_IFSOCK << 16
             z.writestr(entry, b"")
+            z.writestr(folder + r"/cache/unit\x2d.txt", b"x")
             for f in ("notes 10:30.md", "aux.txt", "end /file", "cafe\u0301"):
                 z.writestr(folder + "/workspace/" + f, b"x")
         s.extract(zpath, dest, folder, db)

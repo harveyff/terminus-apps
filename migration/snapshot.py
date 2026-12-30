@@ -81,7 +81,7 @@ def extract(snapshot, dest, folder, database):
             for entry in z.infolist():
                 parts = entry.filename.rstrip("/").split("/")
                 boot.require(parts[0] == folder and not {"", ".", ".."}.intersection(parts)
-                             and "\\" not in entry.filename and entry.orig_filename == entry.filename,
+                             and entry.orig_filename == entry.filename,
                              "unsafe-path")
                 if entry.is_dir():
                     continue
