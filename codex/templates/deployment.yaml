@@ -22,7 +22,7 @@
 #     dockerd on tcp://localhost:2375; main container gets DOCKER_HOST.
 #   - Main container runs as UID 1000 with all Linux capabilities
 #     dropped and privilege escalation forbidden. The entrypoint is
-#     `sleep infinity`; the real work happens when the Olares terminal
+#     `sleep infinity` by default, or the opt-in startup launcher. The terminal
 #     entrance kubectl-execs into this container.
 #   - /opt/data is the single source of truth: ~/.codex (sessions,
 #     auth.json, skills, config.toml) and .local/bin/codex. All
@@ -31,6 +31,7 @@
 #     version bumps, which change the sentinel filename and trigger a
 #     fresh download.
 
+{{- $startup := eq (toString .Values.olaresEnv.ENABLE_STARTUP_SCRIPT) "true" -}}
 {{- $codexDomainENV := split  ","  .Values.domain.terminal -}}
 {{- $codexDomain := index $codexDomainENV "_0" -}}
 
@@ -51,6 +52,10 @@ spec:
     type: Recreate
   template:
     metadata:
+      {{- if $startup }}
+      annotations:
+        checksum/startup: {{ include (print $.Template.BasePath "/startup.yaml") . | sha256sum | quote }}
+      {{- end }}
       labels:
         io.kompose.service: codex
         bytetrade.io/terminal: codex
@@ -346,6 +351,8 @@ spec:
               value: Etc/UTC
             - name: TERM
               value: xterm-256color
+            - name: ENABLE_STARTUP_SCRIPT
+              value: {{ $startup | quote }}
             - name: HOME
               value: /opt/data
             - name: JAVA_HOME
@@ -379,9 +386,11 @@ spec:
             - name: DOCKER_HOST
               value: "tcp://localhost:2375"
             {{- end }}
-          command:
-            - sleep
-            - infinity
+          {{- if $startup }}
+          command: ["/usr/bin/python3", "-I", "-u", "/opt/olares-startup/launcher.py"]
+          {{- else }}
+          command: ["sleep", "infinity"]
+          {{- end }}
           readinessProbe:
             exec:
               command: [sh, -ec, 'test "$(/opt/data/.local/bin/codex --version)" = "codex-cli {{ .Chart.AppVersion }}"']
@@ -395,6 +404,9 @@ spec:
               cpu: 100m
               memory: 2Gi
           volumeMounts:
+            {{- if $startup }}
+            - {name: startup-launcher, mountPath: /opt/olares-startup, readOnly: true}
+            {{- end }}
             - {name: upgrade-backups, mountPath: /opt/backups, readOnly: true}
             - mountPath: /opt/data
               name: app-data-home
@@ -505,6 +517,11 @@ spec:
 
       restartPolicy: Always
       volumes:
+        {{- if $startup }}
+        - name: startup-launcher
+          configMap:
+            name: {{ .Release.Name }}-startup
+        {{- end }}
         - name: upgrade-backups
           hostPath:
             path: "{{ .Values.userspace.appData }}/upgrade-backups"
