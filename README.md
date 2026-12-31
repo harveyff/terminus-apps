@@ -1,6 +1,16 @@
-# Olares agent migration 3.0.1-r3
+# Olares agent migration 3.0.2-r1
 
 This branch contains the shared offline importer, recovery code, tests and user guides for the OpenClaw and Hermes Agent 3.x Charts. The input is a trusted, stopped instance owned by the same Olares user. Never import untrusted archives.
+
+## Hermes background work
+
+Stop the source before taking a snapshot. The importer leaves async delegation, resumable subagent and delivery obligation records on the source, including finished records. It clears these three queues only in the disposable session database copy. The result reports nonzero row counts under `backgroundSkipped`. Unsent work in these queues will not resume on the destination. Review it on the source before deciding whether to reschedule anything. Never run both schedulers against the same channels.
+
+Queued inputs become terminal with a cancelled outcome on the destination. Active loops, heartbeats and goals are paused. Review them before resuming. Resuming a loop with /loop resume can fire it within about five seconds. Use /goal resume to resume a goal. Started or uncertain admissions and worker receipts remain intact. If a session reports interrupted work, check for side effects first. Only use `/discard` if Hermes offers it and you intend to abandon the unresolved turn.
+
+See `Data/hermesagent2/migration/result.json` for `backgroundSkipped`. The CLI summary only shows history counts. Nonzero `session_admissions` counts are cancelled queued inputs. The `loop`, `heartbeat` and `goal` counts are paused records.
+
+The cron job definitions and execution history still follow the Chart's schedule and delivery checks. The source delivery spool and dispatch hold marker stay on the source. Cron run receipts keep the original job snapshot and request ID. Kanban history keeps board and task identifiers without restoring launch hooks. Pending and running handoffs become failed (handoff). Outstanding room revocations (hosted_room_owed_revokes) stay on the source. Hermes Desktop group chats, including retained records of dissolved rooms, require a standalone profile. An upgrade can reopen a rejected import for a new, explicitly confirmed attempt. It does not retry automatically.
 
 ## Review the implementation
 

@@ -148,6 +148,119 @@ def allowed(app, name, skills):
     )
 
 
+# Runtime queues belong to the source gateway, including completed work that
+# still owes a delivery. Never replay them or carry their payloads to a new owner.
+HERMES_RUNTIME = {
+    "async_delegations": {"delegation_id", "state", "delivery_state"},
+    "resumable_subagents": {"subagent_id", "state", "record_json"},
+    "delivery_obligations": {"obligation_id", "state", "content"},
+}
+
+
+def check_runtime_store(c, table):
+    row = c.execute(
+        "SELECT type, sql FROM sqlite_master WHERE name=? COLLATE NOCASE", (table,)
+    ).fetchone()
+    if row is None:
+        return False
+    require(row[0] == "table" and row[1].lstrip().upper().startswith("CREATE TABLE"),
+            "unsupported background store")
+    require(not c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE",
+        (table,),
+    ).fetchone(), "unsupported background trigger")
+    return True
+
+
+def pause_hermes_inputs(c, skipped):
+    # Preserve the admission ledger, including started/unknown turns and cron history.
+    if check_runtime_store(c, "session_admissions") and c.execute(
+        "SELECT 1 FROM session_admissions WHERE status='queued' LIMIT 1"
+    ).fetchone():
+        require(skipped is not None, "queued input in staged profile")
+        skipped["session_admissions"] = c.execute(
+            "UPDATE session_admissions SET status='terminal', outcome='cancelled' WHERE status='queued'"
+        ).rowcount
+
+    if "handoff_state" in {r[1] for r in c.execute("PRAGMA table_info(sessions)")}:
+        pending = "handoff_state IN ('pending','running')"
+        if c.execute("SELECT 1 FROM sessions WHERE " + pending + " LIMIT 1").fetchone():
+            require(skipped is not None, "unfinished handoff in staged profile")
+            # A new profile has no session-list subscribers. Suppress triggers
+            # for this one offline write, including Hermes' list revision hook.
+            flag = sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER
+            enabled = c.getconfig(flag)
+            c.setconfig(flag, False)
+            try:
+                skipped["handoff"] = c.execute(
+                    "UPDATE sessions SET handoff_state='failed' WHERE " + pending
+                ).rowcount
+            finally:
+                c.setconfig(flag, enabled)
+
+    if not check_runtime_store(c, "state_meta"):
+        return
+    for kind in ("loop", "heartbeat", "goal"):
+        rows = c.execute("SELECT key, value FROM state_meta WHERE key GLOB ?", (kind + ":*",))
+        for key, raw in rows:
+            if raw in (None, "", b""):
+                continue
+            try:
+                entry = json.loads(raw)
+                if not isinstance(entry, dict):
+                    raise ValueError
+                # Older records can omit status. Hermes loads those as active.
+                status = entry.get("status", "active")
+                if status in ("paused", "done", "cleared"):
+                    continue
+                if status not in ("active", None, ""):
+                    raise ValueError
+                require(skipped is not None, "active automation in staged profile")
+                entry["status"] = "paused"
+                if kind == "loop":
+                    entry.update(paused_reason="migration", awaiting_response=False, queued_turn="")
+                elif kind == "goal":
+                    entry.update(paused_reason="migration", waiting_on_pid=None, waiting_on_session=None,
+                                 waiting_until=0.0, waiting_on_delegations=0, waiting_reason=None,
+                                 waiting_since=0.0)
+                value = json.dumps(entry, allow_nan=False)
+            except RuleError:
+                raise
+            except (TypeError, ValueError, RecursionError):
+                raise PreflightError(
+                    "invalid-automation-state", kind=kind,
+                    action=f"Back up the original profile. Check the {kind} record with support before retrying.",
+                ) from None
+            c.execute("UPDATE state_meta SET value=? WHERE key=?", (value, key))
+            skipped[kind] = skipped.get(kind, 0) + 1
+
+
+def hermes_runtime(c, skipped=None):
+    # Only capture passes a counter, and only for its private snapshot. Activation
+    # and the post-VACUUM pass must verify the empty queues without fixing them.
+    stores = {**HERMES_RUNTIME, "hosted_room_owed_revokes": {"room_id", "member_id", "grant_digest"}}
+    for table in ("hosted_rooms", *stores):
+        if not check_runtime_store(c, table):
+            continue
+        if not c.execute("SELECT 1 FROM " + table + " LIMIT 1").fetchone():
+            continue
+        if table == "hosted_rooms":
+            raise PreflightError(
+                "hosted-rooms-require-standalone-profile",
+                action="Use a standalone profile. Hermes Desktop group chats, including retained dissolved rooms, cannot be imported.",
+            )
+        require(skipped is not None, "background work in staged profile")
+        columns = {r[1] for r in c.execute("PRAGMA table_info(" + table + ")")}
+        require(stores[table] <= columns, "unsupported background schema")
+        require(not c.execute(
+            """SELECT 1 FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS f
+               WHERE m.type='table' AND f."table"=? COLLATE NOCASE LIMIT 1""",
+            (table,),
+        ).fetchone(), "unsupported background dependency")
+        skipped[table] = c.execute("DELETE FROM " + table).rowcount
+    pause_hermes_inputs(c, skipped)
+
+
 def session_policy(c, tables, clean):
     # Only single-user Olares local records are rebound. Reject unknown policy formats.
     if "state_meta" not in tables:
@@ -161,17 +274,6 @@ def session_policy(c, tables, clean):
             if k in entry:
                 entry[k] = None
 
-    for table in (
-        "async_delegations",
-        "resumable_subagents",
-        "delivery_obligations",
-        "hosted_rooms",
-    ):
-        if table in tables:
-            require(
-                not c.execute("select 1 from " + table + " limit 1").fetchone(),
-                "export a standalone profile without background deliveries",
-            )
     if clean:
         c.execute("delete from state_meta where key glob 'gateway.admission.result.*'")
         if "gateway_routing" in tables:
@@ -189,19 +291,19 @@ def session_policy(c, tables, clean):
     ).fetchall():
         require(k.startswith("gateway.local_policy.v1:"), "unsupported local policy")
         rec = json.loads(val)
+        pol = rec["policy"]
+        source, platform = pol.get("source"), pol.get("platform")
+        cron = (rec["principal_id"], source, platform) == ("cron-owner", "cron", "cron")
         require(
-            rec["principal_id"] in ("uid:1000", "uid:10000")
+            (cron or rec["principal_id"] in ("uid:1000", "uid:10000"))
             and rec["profile_id"] in ("/opt/data", "/opt/data/live"),
             "different profile owner",
         )
-        pol = rec["policy"]
         # Keep Hermes' original creation label. In particular, oneshot and
         # tool are internal runs and must not become interactive CLI chats.
-        source = pol.get("source")
-        surfaces = {"cli": "cli", "oneshot": "cli", "tool": "cli",
+        surfaces = {"cli": "cli", "oneshot": "cli", "tool": "cli", "kanban": "cli",
                     "tui": "tui", "gui": "desktop", "acp": "acp"}
-        platform = pol.get("platform")
-        if not (isinstance(source, str) and (
+        if not cron and not (isinstance(source, str) and (
             (source in surfaces and platform == surfaces[source])
             or (source == "local" and platform in surfaces.values())
         )):
@@ -221,6 +323,22 @@ def session_policy(c, tables, clean):
             TERMINAL_SSH_USER="sandbox",
             TERMINAL_SSH_KEY="/remote/id",
         )
+        request = dict(cwd=cwd, row_cwd="", source=source)
+        if cron:
+            # Cron history is bound to a frozen request, not a new CLI launch.
+            request = json.loads(pol["request_json"])
+            job = request.get("cron_job") if isinstance(request, dict) else None
+            jid = job.get("id") if isinstance(job, dict) else None
+            rid = rec.get("request_id")
+            require(isinstance(jid, str) and jid and isinstance(rid, str)
+                    and rid == request.get("request_id") and rid.startswith(f"cron:{jid}:")
+                    and len(rid) > len(f"cron:{jid}:") and "extra_prompt" in request,
+                    "invalid cron history")
+            request = {k: request[k] for k in ("cron_job", "request_id", "extra_prompt")}
+        elif source == "kanban":
+            # Preserve provenance, never restore workspace hooks or board credentials.
+            old = json.loads(pol["request_json"])
+            request.update({k: old[k] for k in ("board", "task_id", "run_id") if k in old})
         pol.update(
             cwd=cwd,
             model="default-chat",
@@ -231,11 +349,11 @@ def session_policy(c, tables, clean):
             config_secret_ref=None,
             editor_mcp_json=None,
             edit_approval_policy="ask",
-            ignore_user_config=False,
+            ignore_user_config=pol.get("safe_mode") is True,
             kanban_json=None,
             skills_prompt=None,
             terminal_json=json.dumps(terminal),
-            request_json=json.dumps(dict(cwd=cwd, row_cwd="", source=source)),
+            request_json=json.dumps(request),
         )
         pol["toolsets"] = [
             x
@@ -249,7 +367,7 @@ def session_policy(c, tables, clean):
             require(original == value, "old local policy not allowed")
 
 
-def validate_db(app, p, clean):
+def validate_db(app, p, clean, skipped=None):
     # Work on a private, disposable file. Never touch original backups.
     with contextlib.closing(sqlite3.connect(p, timeout=3)) as c:
         c.execute("PRAGMA trusted_schema=OFF")
@@ -279,6 +397,7 @@ def validate_db(app, p, clean):
                 if t in tables:
                     c.execute("delete from " + t)
             if app == "hermes":
+                hermes_runtime(c, skipped)
                 session_policy(c, tables, True)
             c.commit()
             c.execute("vacuum")
@@ -294,6 +413,7 @@ def validate_db(app, p, clean):
             "changed history",
         )
         if app == "hermes":
+            hermes_runtime(c)
             session_policy(c, tables, False)
         return counts
 
@@ -580,9 +700,9 @@ def capacity(area, size, count):
         )
 
 
-def history_counts(app, path, clean):
+def history_counts(app, path, clean, skipped=None):
     if path.exists():
-        return validate_db(app, path, clean)
+        return validate_db(app, path, clean, skipped)
     tables = ("session_nodes", "transcript_events") if app == "oc" else ("sessions", "messages")
     return dict.fromkeys(tables, 0)
 
@@ -677,13 +797,16 @@ def capture(app, work, generated_acl=(0, 0)):
             if c.execute("pragma integrity_check(1)").fetchone() != ("ok",):
                 raise PreflightError("invalid-history")
     chosen, execs = collect_extra(app, raw, db, before)
-    counts = history_counts(app, raw / db, True)
+    skipped = {}
+    counts = history_counts(app, raw / db, True, skipped)
     hashes = {n: digest(raw / n) for n in chosen}
     payload_size = sum((raw / n).stat().st_size for n in chosen)
     # Metadata and manifest are internal files, outside the user quota.
     metadata_size = (raw / ".transfer/metadata.json").stat().st_size
     capacity("migration", payload_size - metadata_size - generated_acl[0], len(chosen) - 1 - generated_acl[1])
     meta = dict(app=app, execs=execs, counts=counts, sha256=hashes, wal=used, format=FORMAT)
+    if skipped:
+        meta["backgroundSkipped"] = skipped
     bundle = scratch / "bundle.zip"
     with zipfile.ZipFile(bundle, "x", zipfile.ZIP_STORED) as z:
         manifest = json.dumps(meta, sort_keys=True)
@@ -1127,6 +1250,8 @@ def activate(app):
         seed(app, previous)
         atomic(data / ".offline-id", code, 0o600)
         details = dict(id=code, files=len(paths), history=counts, wal=meta["wal"])
+        if app == "hermes" and meta.get("backgroundSkipped"):
+            details["backgroundSkipped"] = meta["backgroundSkipped"]
         if db not in paths:
             details["historyStatus"] = "NO_DATABASE"
         atomic(data / ".migration.json", json.dumps(details), 0o600)
