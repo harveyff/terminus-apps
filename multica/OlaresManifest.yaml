@@ -9,8 +9,8 @@ metadata:
   name: multica
   appid: multica
   title: Multica
-  version: '0.1.5'
-  description: Assign issues to Claude Code, Codex, Cursor, and 17 more coding agents like teammates.
+  version: '0.1.6'
+  description: Assign issues to Claude Code, Codex, Cursor, and other coding agents like teammates.
   icon: https://cdn.olares.com/images/2026/08/aa1d5609058c84115b83417f7e92e68c.png
   categories:
     - Productivity_v112
@@ -21,7 +21,7 @@ metadata:
 
 spec:
   runAsUser: true
-  versionName: '0.14.3'
+  versionName: '0.19.2'
   featuredImage: https://cdn.olares.com/images/2026/08/543e42d3d94f0addae44647411f7d257.png
   promoteImage:
     - https://cdn.olares.com/images/2026/08/543e42d3d94f0addae44647411f7d257.png
@@ -29,7 +29,7 @@ spec:
     - https://cdn.olares.com/images/2026/08/2a0d0e216c0228c1efcf804a1e33a2d6.png
     - https://cdn.olares.com/images/2026/08/6ac66ee95ac23164bc335c5fd487a9b6.png
   fullDescription: |
-    Multica is an open-source platform for managing a human + agent engineering team on Olares.
+    Multica is an platform for managing a human + agent engineering team on Olares.
     Run the Multica server locally, assign issues to Codex, Claude Code, Cursor, and other coding
     agents from a shared board, and watch task progress in real time.
 
@@ -43,31 +43,58 @@ spec:
     - Multica — web UI for login, workspaces, issues, agents, and runtimes
     - Multica API — REST/WebSocket backend for the CLI and daemon (invisible entrance)
 
-    Connect a local machine
-    1. Install the Multica CLI on the computer that runs your agent (laptop, VPS, etc.).
-    2. Log in: multica login --token <token> (create the token in Web → Settings → API tokens).
-    3. Configure the CLI with your workspace and Olares URLs:
-       server_url: https://<multica-api-entrance>
-       app_url: https://<multica-web-entrance>
-       workspace_id: <workspace uuid from Web → Settings → Workspace>
-    4. Start the daemon and keep it running:
-       multica daemon start --foreground
-       (use tmux if the terminal may close)
+    **Connect Codex or Claude Code on Olares**
 
-    Connect Olares Codex
-    1. Install Codex from Olares Market and open its terminal entrance.
-    2. Install the Multica CLI inside Codex (copy /app/multica from the backend image, or upload
-       the binary via Olares Files if GitHub downloads are blocked).
-    3. Use the Multica API entrance as server_url and the web entrance as app_url — Codex cannot
-       reach in-cluster service names, and the web /health route is not the backend API.
-    4. Log in with multica login --token <token>, then run the daemon in tmux:
-       tmux new -s multica
-       multica daemon start --foreground
-    5. In Multica Web → Settings → Runtimes you should see Codex online alongside other computers.
+    Use Codex 1.0.28+ or Claude Code 0.1.29+. Repeat these steps in each app’s terminal.
+
+    Download the Linux CLI for your CPU (amd64 or arm64) from [Multica CLI 0.19.2](https://github.com/multica-ai/multica/releases/tag/v0.19.2). Extract it and upload the multica executable to your home folder using Files. If already installed, check the version first.
+
+    ```bash
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/olares"
+    install -m 700 "$HOME/multica" "$HOME/.local/bin/multica"
+    "$HOME/.local/bin/multica" --version
+    ```
+
+    In Settings → Apps → Multica, copy the Multica API and Multica web URLs. Replace the example URLs below. The API /health endpoint must return JSON, not a sign-in page.
+
+    ```bash
+    curl -fsS https://api.example.com/health
+    "$HOME/.local/bin/multica" config set server_url https://api.example.com
+    "$HOME/.local/bin/multica" config set app_url https://app.example.com
+    ```
+
+    Create an API token in Multica Web → Settings → API tokens. Paste it at the prompt. Never put it in the script.
+
+    ```bash
+    "$HOME/.local/bin/multica" login --token
+    ```
+
+    Stop any existing Multica daemon. Save the following as `~/.config/olares/startup.sh` with LF line endings. Keep any existing commands and put exec last.
+
+    ```bash
+    #!/bin/bash
+    exec "$HOME/.local/bin/multica" daemon start --foreground
+    ```
+
+    `chmod 700 ~/.config/olares/startup.sh`
+
+    Enable `ENABLE_STARTUP_SCRIPT` in that app’s settings. After a restart or upgrade, check Settings → Runtimes in Multica. To check the script, run
+
+    ```bash
+    cat ~/.local/state/olares/startup.status
+    ```
+
+    **Connect a local machine**
+
+    On a laptop or an older app version, run the following in tmux after login. Start it again after each restart.
+
+    ```bash
+    multica daemon start --foreground
+    ```
 
     Email verification
     - Enable Olares system SMTP in Settings (default) or provide Resend credentials at install time.
-      One-time codes can also be read from backend logs:
+      If email is not configured, check the backend logs for the one-time code:
       olares-cli cluster container logs <multica-pod>/backend
 
     Requirements
@@ -75,15 +102,9 @@ spec:
     - PostgreSQL middleware with the vector extension
 
   upgradeDescription: |
-    Requires Olares 1.12.7 or later.
+    Multica 0.19.2 brings the new Projects view to all workspaces and shows unread Inbox counts in the workspace switcher.
 
-    Upgrades Multica to [0.14.3](https://github.com/multica-ai/multica/releases/tag/v0.14.3), including improvements to issue activity and attachments in agent conversations.
-
-    **What's changed**
-
-    - Multica no longer needs a root setup step before it starts. Its upload folder is now prepared by Olares, and both the web app and the backend run as the app user.
-    - Existing workspaces, issues, comments and uploaded files are kept.
-    - Images and files in issues and comments still display, but old direct attachment links (`/uploads/workspaces/...`) no longer open on their own. Open attachments from their issue or comment.
+    Follow the new guide to start Multica automatically when Codex or Claude Code restarts or upgrades. Requires Olares 1.12.7 or later.
   developer: Multica AI
   website: https://multica.ai
   sourceCode: https://github.com/multica-ai/multica
@@ -97,8 +118,8 @@ spec:
     - it-IT
     - ja-JP
   license:
-    - text: Apache-2.0
-      url: https://github.com/multica-ai/multica/blob/main/LICENSE
+    - text: Multica License
+      url: https://github.com/multica-ai/multica/blob/v0.19.2/LICENSE
   requiredMemory: 768Mi
   limitedMemory: 1536Mi
   requiredDisk: 256Mi

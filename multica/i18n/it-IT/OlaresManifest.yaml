@@ -1,30 +1,62 @@
 metadata:
   title: Multica
-  description: Assegna ticket a Claude Code, Codex, Cursor e altri 17 agenti di programmazione.
+  description: Assegna ticket a Claude Code, Codex, Cursor e altri agenti di programmazione.
 
 spec:
   fullDescription: |
-    Multica è una piattaforma open source per team di sviluppo composti da persone e agenti IA. Esegui il server su Olares, assegna ticket da una bacheca kanban condivisa e segui i progressi in tempo reale. Per le attività di lunga durata puoi seguire le chiamate agli strumenti e i cambi di stato. Riutilizza le competenze tra agenti e ambienti di esecuzione e visualizza i portatili e i terminali Codex su Olares in un unico pannello.
+    Multica è una piattaforma per team di sviluppo composti da persone e agenti IA. Esegui il server su Olares, assegna ticket da una bacheca kanban condivisa e segui i progressi in tempo reale. Per le attività di lunga durata puoi seguire le chiamate agli strumenti e i cambi di stato. Riutilizza le competenze tra agenti e ambienti di esecuzione e visualizza i portatili e i terminali Codex su Olares in un unico pannello.
 
     Accessi in Impostazioni → Applicazioni → Multica
     Multica apre l’interfaccia web per accedere e gestire spazi di lavoro, ticket, agenti e ambienti di esecuzione. Multica API è il punto di accesso nascosto ai servizi REST e WebSocket per la CLI e il demone.
 
-    Collegare un computer locale
-    Installa la CLI di Multica sul computer che eseguirà l’agente, ad esempio un portatile o un VPS. Crea un token in Settings → API tokens nell’interfaccia web e accedi:
-      multica login --token <token>
-    Configura gli indirizzi Olares e l’identificativo indicato in Settings → Workspace:
-      server_url: https://<multica-api-entrance>
-      app_url: https://<multica-web-entrance>
-      workspace_id: <workspace uuid>
-    Avvia il demone e lascialo in esecuzione. Usa tmux se prevedi di chiudere il terminale.
-      multica daemon start --foreground
+    **Collegare Codex o Claude Code su Olares**
 
-    Collegare Codex su Olares
-    Installa Codex da Olares Market e apri il suo terminale. Copia la CLI dall’immagine del backend (/app/multica) oppure carica il binario tramite Olares Files se i download da GitHub sono bloccati. Usa gli indirizzi indicati sopra: Codex non può raggiungere i servizi con i nomi interni del cluster e il percorso /health dell’interfaccia web non corrisponde all’API. Accedi con il token e avvia il demone in tmux:
-      multica login --token <token>
-      tmux new -s multica
-      multica daemon start --foreground
-    In Settings → Runtimes troverai Codex insieme agli altri computer connessi.
+    Usa Codex dalla versione 1.0.28 o Claude Code dalla versione 0.1.29. Ripeti i passaggi nel terminale di ogni app.
+
+    Scarica da [Multica CLI 0.19.2](https://github.com/multica-ai/multica/releases/tag/v0.19.2) la CLI Linux adatta alla tua architettura (amd64 o arm64). Estrai il file eseguibile multica e caricalo nella tua cartella personale con File. Se è già installato, verifica la versione.
+
+    ```bash
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/olares"
+    install -m 700 "$HOME/multica" "$HOME/.local/bin/multica"
+    "$HOME/.local/bin/multica" --version
+    ```
+
+    In Impostazioni → Applicazioni → Multica, copia gli URL di Multica API e dell’interfaccia web e sostituisci quelli di esempio. Il percorso /health dell’API deve restituire JSON, non una pagina di accesso.
+
+    ```bash
+    curl -fsS https://api.example.com/health
+    "$HOME/.local/bin/multica" config set server_url https://api.example.com
+    "$HOME/.local/bin/multica" config set app_url https://app.example.com
+    ```
+
+    Crea un token in Settings → API tokens su Multica Web. Incollalo quando richiesto. Non salvarlo nello script.
+
+    ```bash
+    "$HOME/.local/bin/multica" login --token
+    ```
+
+    Arresta il daemon Multica attivo. Salva il contenuto seguente in `~/.config/olares/startup.sh` con terminazioni di riga LF. Mantieni i comandi esistenti e inserisci exec alla fine.
+
+    ```bash
+    #!/bin/bash
+    exec "$HOME/.local/bin/multica" daemon start --foreground
+    ```
+
+    `chmod 700 ~/.config/olares/startup.sh`
+
+    Attiva `ENABLE_STARTUP_SCRIPT` nelle impostazioni dell’app. Dopo il riavvio o l’aggiornamento, verifica la connessione in Settings → Runtimes di Multica. Per vedere lo stato dello script, esegui
+
+    ```bash
+    cat ~/.local/state/olares/startup.status
+    ```
+
+    **Collegare un computer locale**
+
+    Su un computer locale o nelle versioni precedenti, esegui questo comando in tmux dopo l’accesso. Ripetilo dopo ogni riavvio.
+
+    ```bash
+    multica daemon start --foreground
+    ```
 
     Verifica tramite e-mail
     Usa le impostazioni SMTP di sistema di Olares (opzione predefinita) o inserisci le credenziali Resend durante l’installazione. Puoi leggere i codici monouso anche nei log del backend:
@@ -34,10 +66,6 @@ spec:
     - Olares >= 1.12.7
     - Middleware PostgreSQL con l’estensione vector
   upgradeDescription: |
-    Richiede Olares 1.12.7 o successivo.
+    Multica 0.19.2 rende disponibile la nuova vista dei progetti in tutte le aree di lavoro. Il selettore mostra il numero di messaggi non letti in ogni casella.
 
-    Multica [0.14.3](https://github.com/multica-ai/multica/releases/tag/v0.14.3) migliora la visualizzazione delle attività dei ticket e la gestione degli allegati nelle conversazioni con gli agenti.
-
-    - Olares prepara la directory dei caricamenti. Il passaggio di inizializzazione con privilegi di root è stato rimosso. L’interfaccia web e il backend vengono eseguiti con l’utente dell’applicazione.
-    - Gli spazi di lavoro, i ticket, i commenti e i file caricati vengono conservati.
-    - Le immagini e i file restano accessibili nei rispettivi ticket e commenti. I vecchi link diretti (`/uploads/workspaces/...`) non si aprono più separatamente. Apri l’allegato dal ticket o dal commento originale.
+    La nuova guida spiega come avviare Multica automaticamente dopo il riavvio o l’aggiornamento di Codex o Claude Code. È richiesto Olares 1.12.7 o successivo.

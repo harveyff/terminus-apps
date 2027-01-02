@@ -1,30 +1,62 @@
 metadata:
   title: Multica
-  description: Attribuez des tickets à Claude Code, Codex, Cursor et 17 autres agents de développement.
+  description: Attribuez des tickets à Claude Code, Codex, Cursor et d’autres agents de développement.
 
 spec:
   fullDescription: |
-    Multica est une plateforme open source pour les équipes de développement réunissant des personnes et des agents IA. Hébergez le serveur sur Olares, attribuez les tickets depuis un tableau kanban commun et suivez leur progression en temps réel. Pour les tâches longues, suivez les appels aux outils et les changements d’état. Réutilisez les compétences entre agents et environnements d’exécution, et retrouvez vos ordinateurs portables et terminaux Codex sur Olares dans le même tableau de bord.
+    Multica est une plateforme pour les équipes de développement réunissant des personnes et des agents IA. Hébergez le serveur sur Olares, attribuez les tickets depuis un tableau kanban commun et suivez leur progression en temps réel. Pour les tâches longues, suivez les appels aux outils et les changements d’état. Réutilisez les compétences entre agents et environnements d’exécution, et retrouvez vos ordinateurs portables et terminaux Codex sur Olares dans le même tableau de bord.
 
     Accès dans Réglages → Applications → Multica
     Multica ouvre l’interface web de connexion et de gestion des espaces de travail, tickets, agents et environnements d’exécution. Multica API est le point d’accès REST et WebSocket masqué utilisé par la CLI et le démon.
 
-    Connecter une machine locale
-    Installez la CLI Multica sur la machine qui exécutera l’agent, par exemple un ordinateur portable ou un VPS. Créez un jeton dans Settings → API tokens de l’interface web, puis connectez-vous :
-      multica login --token <token>
-    Renseignez les deux adresses Olares et l’identifiant indiqué dans Settings → Workspace :
-      server_url: https://<multica-api-entrance>
-      app_url: https://<multica-web-entrance>
-      workspace_id: <workspace uuid>
-    Lancez le démon et laissez-le tourner. Utilisez tmux si vous devez fermer le terminal.
-      multica daemon start --foreground
+    **Connecter Codex ou Claude Code sur Olares**
 
-    Connecter Codex sur Olares
-    Installez Codex depuis Olares Market et ouvrez son terminal. Copiez la CLI depuis l’image du backend (/app/multica) ou transférez le binaire via Olares Files si les téléchargements GitHub sont bloqués. Utilisez les adresses indiquées ci-dessus : Codex ne peut pas joindre les services par leur nom interne au cluster et la route /health de l’interface web ne correspond pas à l’API. Connectez-vous avec le jeton et lancez le démon dans tmux :
-      multica login --token <token>
-      tmux new -s multica
-      multica daemon start --foreground
-    Codex apparaît avec les autres machines connectées dans Settings → Runtimes.
+    Utilisez Codex 1.0.28 ou ultérieur ou Claude Code 0.1.29 ou ultérieur. Répétez ces étapes dans le terminal de chaque application.
+
+    Téléchargez la CLI Linux adaptée à votre architecture (amd64 ou arm64) depuis [Multica CLI 0.19.2](https://github.com/multica-ai/multica/releases/tag/v0.19.2). Décompressez le fichier et transférez l’exécutable multica dans votre dossier personnel avec Fichiers. Si la CLI est déjà installée, vérifiez sa version.
+
+    ```bash
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/olares"
+    install -m 700 "$HOME/multica" "$HOME/.local/bin/multica"
+    "$HOME/.local/bin/multica" --version
+    ```
+
+    Dans Réglages → Applications → Multica, copiez les URL de Multica API et de l’interface web et remplacez celles de l’exemple. La route /health de l’API doit renvoyer du JSON, pas une page de connexion.
+
+    ```bash
+    curl -fsS https://api.example.com/health
+    "$HOME/.local/bin/multica" config set server_url https://api.example.com
+    "$HOME/.local/bin/multica" config set app_url https://app.example.com
+    ```
+
+    Créez un jeton dans Settings → API tokens dans Multica Web. Collez-le à l’invite. Ne le conservez jamais dans le script.
+
+    ```bash
+    "$HOME/.local/bin/multica" login --token
+    ```
+
+    Arrêtez tout démon Multica actif. Enregistrez le contenu suivant dans `~/.config/olares/startup.sh` avec des fins de ligne LF. Conservez les commandes existantes et placez exec en dernier.
+
+    ```bash
+    #!/bin/bash
+    exec "$HOME/.local/bin/multica" daemon start --foreground
+    ```
+
+    `chmod 700 ~/.config/olares/startup.sh`
+
+    Activez `ENABLE_STARTUP_SCRIPT` dans les réglages de l’application. Après un redémarrage ou une mise à jour, vérifiez la connexion dans Settings → Runtimes de Multica. Pour consulter l’état du script, exécutez
+
+    ```bash
+    cat ~/.local/state/olares/startup.status
+    ```
+
+    **Connecter une machine locale**
+
+    Sur un ordinateur local ou avec une version antérieure, lancez cette commande dans tmux après la connexion. Répétez après chaque redémarrage.
+
+    ```bash
+    multica daemon start --foreground
+    ```
 
     Vérification par e-mail
     Utilisez la configuration SMTP du système Olares (par défaut) ou renseignez vos identifiants Resend à l’installation. Les codes à usage unique sont également disponibles dans les journaux du backend :
@@ -34,10 +66,6 @@ spec:
     - Olares >= 1.12.7
     - Middleware PostgreSQL avec l’extension vector
   upgradeDescription: |
-    Nécessite Olares 1.12.7 ou une version ultérieure.
+    Multica 0.19.2 propose la nouvelle vue des projets dans tous les espaces de travail. Le sélecteur affiche le nombre de messages non lus dans chaque boîte de réception.
 
-    Multica [0.14.3](https://github.com/multica-ai/multica/releases/tag/v0.14.3) améliore le suivi de l’activité des tickets et la prise en charge des pièces jointes dans les conversations avec les agents.
-
-    - Olares prépare le répertoire de téléversement. L’étape d’initialisation avec les droits root est supprimée. L’interface web et le backend s’exécutent sous le compte de l’application.
-    - Les espaces de travail, tickets, commentaires et fichiers téléversés sont conservés.
-    - Les images et fichiers restent accessibles depuis leur ticket ou commentaire. Les anciens liens directs (`/uploads/workspaces/...`) ne s’ouvrent plus séparément. Ouvrez la pièce jointe depuis le ticket ou le commentaire d’origine.
+    Le nouveau guide explique comment lancer Multica automatiquement après un redémarrage ou une mise à jour de Codex ou Claude Code. Olares 1.12.7 ou version ultérieure est requis.

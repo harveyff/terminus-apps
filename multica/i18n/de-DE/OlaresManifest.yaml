@@ -1,30 +1,62 @@
 metadata:
   title: Multica
-  description: Weisen Sie Tickets Claude Code, Codex, Cursor und 17 weiteren Programmieragenten zu.
+  description: Weisen Sie Tickets Claude Code, Codex, Cursor und weiteren Programmieragenten zu.
 
 spec:
   fullDescription: |
-    Mit Multica verwalten Sie auf Olares ein Entwicklungsteam aus Menschen und KI-Agenten. Betreiben Sie den Open-Source-Server lokal, weisen Sie Tickets auf einem gemeinsamen Kanban-Board zu und verfolgen Sie den Fortschritt in Echtzeit. Bei längeren Aufgaben sehen Sie Werkzeugaufrufe und Statusänderungen live. Skills lassen sich mit mehreren Agenten und Laufzeitumgebungen verwenden. Laptops und Codex-Terminals auf Olares erscheinen in derselben Übersicht.
+    Mit Multica verwalten Sie auf Olares ein Entwicklungsteam aus Menschen und KI-Agenten. Betreiben Sie den Server lokal, weisen Sie Tickets auf einem gemeinsamen Kanban-Board zu und verfolgen Sie den Fortschritt in Echtzeit. Bei längeren Aufgaben sehen Sie Werkzeugaufrufe und Statusänderungen live. Skills lassen sich mit mehreren Agenten und Laufzeitumgebungen verwenden. Laptops und Codex-Terminals auf Olares erscheinen in derselben Übersicht.
 
     Zugänge unter Einstellungen → Apps → Multica
     Multica öffnet die Weboberfläche für Anmeldung, Arbeitsbereiche, Tickets, Agenten und Laufzeitumgebungen. Multica API ist der ausgeblendete REST-/WebSocket-Zugang für CLI und Daemon.
 
-    Lokalen Rechner verbinden
-    Installieren Sie die Multica CLI auf dem Rechner, auf dem der Agent läuft, etwa einem Laptop oder VPS. Erstellen Sie in der Weboberfläche unter Settings → API tokens ein Token und melden Sie sich an:
-      multica login --token <token>
-    Konfigurieren Sie die beiden Olares-Zugänge und die ID aus Settings → Workspace:
-      server_url: https://<multica-api-entrance>
-      app_url: https://<multica-web-entrance>
-      workspace_id: <workspace uuid>
-    Starten Sie den Daemon und lassen Sie ihn laufen. Verwenden Sie tmux, wenn das Terminal geschlossen werden könnte.
-      multica daemon start --foreground
+    **Codex oder Claude Code auf Olares verbinden**
 
-    Codex auf Olares verbinden
-    Installieren Sie Codex aus dem Olares Market und öffnen Sie sein Terminal. Kopieren Sie die CLI aus dem Backend-Image (/app/multica) oder laden Sie die Binärdatei über Olares Files hoch, falls GitHub-Downloads gesperrt sind. Verwenden Sie die oben angegebenen Zugänge: Codex erreicht die internen Dienstnamen des Clusters nicht, und /health am Webzugang liefert keinen API-Status. Melden Sie sich mit dem Token an und starten Sie den Daemon in tmux:
-      multica login --token <token>
-      tmux new -s multica
-      multica daemon start --foreground
-    Unter Settings → Runtimes erscheint Codex neben den anderen verbundenen Rechnern.
+    Verwenden Sie Codex ab 1.0.28 oder Claude Code ab 0.1.29. Führen Sie die Schritte im Terminal jeder App aus.
+
+    Laden Sie die Linux-CLI für Ihre Architektur (amd64 oder arm64) von [Multica CLI 0.19.2](https://github.com/multica-ai/multica/releases/tag/v0.19.2) herunter. Entpacken Sie sie und laden Sie die Datei multica mit der Dateien-App in Ihr Home-Verzeichnis hoch. Prüfen Sie bei vorhandener Installation zuerst die Version.
+
+    ```bash
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/olares"
+    install -m 700 "$HOME/multica" "$HOME/.local/bin/multica"
+    "$HOME/.local/bin/multica" --version
+    ```
+
+    Kopieren Sie unter Einstellungen → Apps → Multica die URLs für Multica API und die Weboberfläche und ersetzen Sie die Beispieladressen. /health der API muss JSON liefern, keine Anmeldeseite.
+
+    ```bash
+    curl -fsS https://api.example.com/health
+    "$HOME/.local/bin/multica" config set server_url https://api.example.com
+    "$HOME/.local/bin/multica" config set app_url https://app.example.com
+    ```
+
+    Erstellen Sie in Multica unter Settings → API tokens ein Token. Geben Sie es bei der Aufforderung ein. Speichern Sie es nie im Skript.
+
+    ```bash
+    "$HOME/.local/bin/multica" login --token
+    ```
+
+    Beenden Sie den laufenden Multica-Daemon. Speichern Sie den folgenden Inhalt mit LF-Zeilenenden in `~/.config/olares/startup.sh`. Behalten Sie vorhandene Befehle bei und setzen Sie exec ans Ende.
+
+    ```bash
+    #!/bin/bash
+    exec "$HOME/.local/bin/multica" daemon start --foreground
+    ```
+
+    `chmod 700 ~/.config/olares/startup.sh`
+
+    Aktivieren Sie `ENABLE_STARTUP_SCRIPT` in den App-Einstellungen. Prüfen Sie nach dem Neustart oder Upgrade unter Settings → Runtimes in Multica, ob die Laufzeitumgebung online ist. Den Skriptstatus sehen Sie mit
+
+    ```bash
+    cat ~/.local/state/olares/startup.status
+    ```
+
+    **Lokalen Rechner verbinden**
+
+    Auf einem lokalen Rechner oder in älteren App-Versionen führen Sie nach der Anmeldung diesen Befehl in tmux aus. Wiederholen Sie ihn nach jedem Neustart.
+
+    ```bash
+    multica daemon start --foreground
+    ```
 
     E-Mail-Verifizierung
     Verwenden Sie die systemweiten SMTP-Einstellungen von Olares (Standard) oder geben Sie bei der Installation Resend-Zugangsdaten an. Einmalcodes finden Sie auch im Backend-Protokoll:
@@ -34,10 +66,6 @@ spec:
     - Olares >= 1.12.7
     - PostgreSQL-Middleware mit der Erweiterung vector
   upgradeDescription: |
-    Erfordert Olares ab Version 1.12.7.
+    Multica 0.19.2 bietet die neue Projektansicht in allen Arbeitsbereichen. Beim Wechsel sehen Sie die Anzahl ungelesener Nachrichten je Arbeitsbereich.
 
-    Multica [0.14.3](https://github.com/multica-ai/multica/releases/tag/v0.14.3) verbessert die Aktivitätsanzeige in Tickets und die Unterstützung für Anhänge in Agentenunterhaltungen.
-
-    - Olares bereitet das Upload-Verzeichnis vor. Der Einrichtungsschritt mit Root-Rechten entfällt. Weboberfläche und Backend laufen unter dem Anwendungsbenutzer.
-    - Vorhandene Arbeitsbereiche, Tickets, Kommentare und hochgeladene Dateien bleiben erhalten.
-    - Bilder und Dateien lassen sich weiterhin im jeweiligen Ticket oder Kommentar öffnen. Alte Direktlinks (`/uploads/workspaces/...`) funktionieren beim separaten Aufruf nicht mehr.
+    Die neue Anleitung zeigt, wie Multica nach einem Neustart oder Upgrade von Codex oder Claude Code automatisch startet. Erfordert Olares ab 1.12.7.

@@ -1,30 +1,62 @@
 metadata:
   title: Multica
-  description: Claude Code、Codex、Cursorなど計20種類のコーディングエージェントにチケットを割り当てられます。
+  description: Claude Code、Codex、Cursorなどのコーディングエージェントにチケットを割り当てられます。
 
 spec:
   fullDescription: |
-    Multicaは、人とAIエージェントが一緒に開発を進めるためのオープンソースプラットフォームです。Olares上でサーバーを動かし、共通のカンバンボードで担当者を選んで、作業の進捗をリアルタイムで確認できます。長時間のタスクでもツール呼び出しや状態の変化を追跡できます。スキルはエージェントや実行環境をまたいで再利用でき、手元のノートPCとOlaresのCodexターミナルを同じ画面で管理できます。
+    Multicaは、人とAIエージェントが一緒に開発を進めるためのプラットフォームです。Olares上でサーバーを動かし、共通のカンバンボードで担当者を選んで、作業の進捗をリアルタイムで確認できます。長時間のタスクでもツール呼び出しや状態の変化を追跡できます。スキルはエージェントや実行環境をまたいで再利用でき、手元のノートPCとOlaresのCodexターミナルを同じ画面で管理できます。
 
     入口（設定 → アプリ → Multica）
     Multicaはログインとワークスペース、チケット、エージェント、実行環境の管理に使うWeb画面です。Multica APIはCLIとデーモンが使う非表示のREST／WebSocket入口です。
 
-    手元のマシンを接続する
-    エージェントを動かすノートPCやVPSにMultica CLIをインストールします。Web画面のSettings → API tokensでトークンを作成し、ログインします。
-      multica login --token <token>
-    Olaresの各入口のURLと、Settings → Workspaceに表示されるワークスペースIDを設定します。
-      server_url: https://<multica-api-entrance>
-      app_url: https://<multica-web-entrance>
-      workspace_id: <workspace uuid>
-    デーモンを起動し、そのまま実行します。ターミナルを閉じる場合はtmuxを使用してください。
-      multica daemon start --foreground
+    **Olares の Codex または Claude Code を接続する**
 
-    OlaresのCodexを接続する
-    Olares MarketからCodexをインストールし、ターミナルを開きます。バックエンドイメージの/app/multicaをコピーするか、GitHubからダウンロードできない場合はOlares Filesでバイナリを転送します。Codexからクラスター内のサービス名には接続できず、Web入口の/healthはバックエンドAPIとは異なるため、上記の入口URLを指定してください。トークンでログインし、tmux内でデーモンを起動します。
-      multica login --token <token>
-      tmux new -s multica
-      multica daemon start --foreground
-    Web画面のSettings → Runtimesに、接続済みの他のマシンとともにCodexが表示されます。
+    Codex 1.0.28 以降または Claude Code 0.1.29 以降を使用します。両方を接続する場合は、それぞれのターミナルで操作してください。
+
+    [Multica CLI 0.19.2](https://github.com/multica-ai/multica/releases/tag/v0.19.2) から CPU に合った Linux 版 CLI（amd64 または arm64）をダウンロードします。解凍した実行ファイル multica を「ファイル」でホームディレクトリにアップロードします。インストール済みの場合は先にバージョンを確認してください。
+
+    ```bash
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/olares"
+    install -m 700 "$HOME/multica" "$HOME/.local/bin/multica"
+    "$HOME/.local/bin/multica" --version
+    ```
+
+    「設定 → アプリ → Multica」で Multica API とウェブ画面の URL をコピーし、以下の例を置き換えます。API の /health がログイン画面ではなく JSON を返すことを確認してください。
+
+    ```bash
+    curl -fsS https://api.example.com/health
+    "$HOME/.local/bin/multica" config set server_url https://api.example.com
+    "$HOME/.local/bin/multica" config set app_url https://app.example.com
+    ```
+
+    Multica のウェブ画面で Settings → API tokens からトークンを作成し、入力を求められたら貼り付けます。スクリプトには保存しないでください。
+
+    ```bash
+    "$HOME/.local/bin/multica" login --token
+    ```
+
+    実行中の Multica デーモンを停止します。以下を LF 改行で `~/.config/olares/startup.sh` に保存します。既存のコマンドは残し、exec は最後に置きます。
+
+    ```bash
+    #!/bin/bash
+    exec "$HOME/.local/bin/multica" daemon start --foreground
+    ```
+
+    `chmod 700 ~/.config/olares/startup.sh`
+
+    アプリ設定で `ENABLE_STARTUP_SCRIPT` を有効にします。再起動やアップグレードの後、Multica の Settings → Runtimes でオンライン状態を確認します。スクリプトの状態は次のコマンドで確認できます。
+
+    ```bash
+    cat ~/.local/state/olares/startup.status
+    ```
+
+    **手元のマシンを接続する**
+
+    手元のマシンや旧バージョンでは、ログイン後に tmux で以下を実行します。再起動のたびに実行してください。
+
+    ```bash
+    multica daemon start --foreground
+    ```
 
     メール認証
     標準ではOlaresのシステムSMTP設定を使用します。インストール時にResendの認証情報を指定することもできます。ワンタイムコードはバックエンドのログでも確認できます。
@@ -34,10 +66,6 @@ spec:
     - Olares >= 1.12.7
     - vector拡張を備えたPostgreSQLミドルウェア
   upgradeDescription: |
-    Olares 1.12.7以降が必要です。
+    Multica 0.19.2 ではすべてのワークスペースで新しいプロジェクトビューが利用でき、切り替えメニューには受信トレイの未読件数が表示されます。
 
-    Multicaを[0.14.3](https://github.com/multica-ai/multica/releases/tag/v0.14.3)に更新し、チケットのアクティビティ表示とエージェントとの会話における添付ファイルの扱いを改善しました。
-
-    - アップロードディレクトリはOlaresが準備します。root権限での初期化処理を削除し、Webアプリとバックエンドをアプリユーザーで実行します。
-    - 既存のワークスペース、チケット、コメント、アップロード済みファイルは引き継がれます。
-    - チケットやコメント内の画像とファイルは引き続き開けます。従来の添付ファイルの直リンク（`/uploads/workspaces/...`）は単独では開けません。元のチケットまたはコメントから開いてください。
+    新しいガイドでは、Codex または Claude Code の再起動やアップグレード後に Multica を自動起動する方法を説明します。Olares 1.12.7 以降が必要です。
